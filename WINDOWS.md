@@ -27,7 +27,9 @@ Because the engine is not a port but the upstream program itself, every feature 
 3. On first launch the app offers **Set up now**. That opens an elevated PowerShell window which:
    - installs WSL2 if it is missing (a restart may be required, then run FreeHand again);
    - installs Ubuntu 24.04 if no distribution is registered;
-   - installs the FreeHand engine inside the distribution with the official `install.sh`.
+   - installs the FreeHand engine inside the distribution with the official `install.sh`, for the distribution's
+     default user. The integrated terminal runs as that user; it is root only when the distribution has no user of
+     its own (for example one created with `--no-launch`).
 4. When setup finishes, open FreeHand again and sign in (ChatGPT plan, or an API key).
 
 The setup is idempotent: it skips whatever already exists and can be run again safely.

@@ -26,7 +26,7 @@ Say "Checking Windows Subsystem for Linux"
 $wsl = Join-Path $env:SystemRoot "System32\wsl.exe"
 if (-not (Test-Path $wsl)) { Fail "wsl.exe is missing from this copy of Windows." }
 
-$version = (& $wsl --version 2>&1 | Out-String)
+$version = ((& $wsl --version 2>&1 | Out-String) -replace "`0", "")
 if ($LASTEXITCODE -ne 0) {
   Say "Installing WSL2 (this can take a few minutes, and may ask for a restart)"
   & $wsl --install --no-distribution
@@ -52,24 +52,43 @@ if (-not $distros -or $distros.Count -eq 0) { Fail "No Linux distribution is reg
 Write-Host "Distributions: $($distros -join ', ')"
 
 # 3. The engine. Every distro that already has it is used as is; otherwise it is installed into the first one.
+# It is installed for the distribution's default user, never forced to root: on a normal install that is the account
+# the app should run as, and the integrated terminal then behaves like a normal shell. A distribution created with
+# --no-launch (as above) has root as its default user, so it still works there.
 Say "Looking for the FreeHand engine"
 $probe = 'for p in "$HOME/.local/bin/freehand" /root/.local/bin/freehand /usr/local/bin/freehand; do [ -x "$p" ] && echo "$p" && exit 0; done; command -v freehand 2>/dev/null; exit 0'
 $target = $null
+$engine = $null
+$asRoot = $false
 foreach ($distro in $distros) {
   $found = (& $wsl -d $distro --exec sh -c $probe 2>$null | Out-String).Trim()
-  if ($found) { Write-Host "Found $found in $distro"; $target = $distro; break }
+  if (-not $found) {
+    # An engine installed earlier by this app for root is still accepted.
+    $found = (& $wsl -d $distro -u root --exec sh -c $probe 2>$null | Out-String).Trim()
+    if ($found) { $asRoot = $true }
+  }
+  if ($found) { Write-Host "Found $found in $distro"; $engine = $found; $target = $distro; break }
 }
 if (-not $target) {
   $target = $distros[0]
-  Say "Installing FreeHand in $target (this needs the internet)"
-  & $wsl -d $target -u root -- bash -lc $install
+  Say "Installing FreeHand in $target for its default user (this needs the internet)"
+  & $wsl -d $target -- bash -lc $install
   if ($LASTEXITCODE -ne 0) { Fail "The FreeHand installer failed. Check the network connection and run setup again." }
+  $engine = (& $wsl -d $target --exec sh -c $probe 2>$null | Out-String).Trim()
+  if (-not $engine) {
+    $engine = (& $wsl -d $target -u root --exec sh -c $probe 2>$null | Out-String).Trim()
+    if ($engine) { $asRoot = $true }
+  }
 }
+if (-not $engine) { Fail "The engine was installed but could not be found. Run this setup again." }
 
 Say "Checking the installation"
-$check = (& $wsl -d $target -u root -- bash -lc 'command -v freehand && freehand --version' 2>&1 | Out-String).Trim()
-Write-Host $check
-if ($LASTEXITCODE -ne 0 -or -not $check) { Fail "The engine did not answer. Run this setup again." }
+$identity = @("-d", $target)
+if ($asRoot) { $identity += @("-u", "root") }
+$version = (& $wsl @identity --exec $engine --version 2>&1 | Out-String).Trim()
+Write-Host "$engine"
+Write-Host $version
+if ($LASTEXITCODE -ne 0 -or -not $version) { Fail "The engine did not answer. Run this setup again." }
 
 Write-Host ""
 Write-Host "Setup finished. Close this window and open FreeHand again." -ForegroundColor Green
