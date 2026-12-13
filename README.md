@@ -53,6 +53,10 @@ them well: with weaker models, traditional harnesses still do better ([Results](
 
 ## Install
 
+> **Windows:** this fork also ships an unofficial Windows desktop build. It runs the unchanged engine inside WSL2, so
+> every feature is the same; see [WINDOWS.md](WINDOWS.md) and the
+> [Windows releases](https://github.com/mostafa2007iau/FreeHand/releases).
+
 Supported platforms: **macOS and Linux**. The CLI and web interface also run in Linux under WSL2.
 **Native Windows: coming soon.** Desktop builds target macOS (Apple Silicon and Intel) and Linux (x64);
 see [desktop/README.md](desktop/README.md) for build details.

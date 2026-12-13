@@ -18,6 +18,7 @@ const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehan
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
+const wsl = require("./wsl");
 const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
 let win = null;
 let unseenTurns = 0;
@@ -29,6 +30,12 @@ let allowedOrigin = null;                             // updated whenever keepSe
 // looked at too. FREEHAND_BIN names the command outright.
 function findFreehand() {
   if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
+  // Windows: the engine is not a binary next to the app; it lives in a WSL2 distribution and is started through
+  // wsl.exe. Everything the shell does with it afterwards is the same, since it is the same CLI and the same HTTP API.
+  if (process.platform === "win32") {
+    const found = wsl.detect();
+    return found.kind === "wsl" ? found : null;
+  }
   if (!app.isPackaged) {
     const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin",
       process.platform === "win32" ? "freehand.exe" : "freehand");
@@ -74,8 +81,10 @@ function remember(changes) {
 }
 
 const isFolder = (folder) => {
+  if (typeof folder !== "string" || !folder) return false;
+  if (process.platform === "win32" && folder.startsWith("/")) return wsl.isDir(folder, serviceBin);
   try {
-    return typeof folder === "string" && fs.statSync(folder).isDirectory();
+    return fs.statSync(folder).isDirectory();
   } catch {
     return false;
   }
@@ -89,6 +98,12 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 
 // Resolves to the page's address and whether a busy older build is still serving it.
 function startServer(bin) {
+  if (bin && typeof bin === "object" && bin.kind === "wsl") {
+    const folder = lastFolder();
+    const target = folder && folder.startsWith("/") && wsl.isDir(folder, bin) ? folder
+      : (folder && folder.startsWith("/") ? null : wsl.toLinux(folder, bin));
+    return wsl.startServer(bin, target);
+  }
   return new Promise((resolve, reject) => {
     let out = "", err = "";
     const run = spawn(bin, ["web", "--background"], { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"] });
@@ -157,8 +172,11 @@ const tell = (name, value) => { if (win) win.webContents.send("command", name, v
 async function pickFolder() {
   const picked = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"] });
   if (picked.canceled || !picked.filePaths.length) return null;
-  rememberFolder(picked.filePaths[0]);
-  return picked.filePaths[0];
+  // The page and the engine speak the distribution's paths; a Windows path is translated before it reaches them.
+  const folder = process.platform === "win32" ? wsl.toLinux(picked.filePaths[0], serviceBin) : picked.filePaths[0];
+  if (!folder) return null;
+  rememberFolder(folder);
+  return folder;
 }
 
 function buildMenu() {
@@ -388,6 +406,27 @@ async function restartService(stop = true, bin = serviceBin) {
   }
 }
 async function launchWithRecovery() {
+  // Windows first: without WSL2 and an engine inside it there is nothing to launch, and the generic recovery dialog
+  // would only offer choices that cannot work. The setup below is the one path that can.
+  while (process.platform === "win32" && !process.env.FREEHAND_BIN) {
+    const found = wsl.detect(true);
+    if (found.kind === "wsl") break;
+    const state = found.wsl
+      ? "WSL2 is installed, but no Linux distribution has the FreeHand engine yet."
+      : "Windows Subsystem for Linux (WSL2) is not installed yet.";
+    const answer = await dialog.showMessageBox({ type: "info", title: "Set up FreeHand for Windows",
+      message: "FreeHand's engine runs in WSL2",
+      detail: state + "\n\nThe setup installs WSL2, Ubuntu 24.04 and the engine inside it. It needs an internet "
+        + "connection and asks for administrator rights once.",
+      buttons: ["Set up now", "How it works", "Quit"], defaultId: 0, cancelId: 2 });
+    if (answer.response === 0) { wsl.runSetup(); app.quit(); return; }
+    if (answer.response === 2) { app.quit(); return; }
+    await dialog.showMessageBox({ type: "info", message: "How FreeHand runs on Windows",
+      detail: "FreeHand is a desktop window around a local engine. On macOS and Linux the engine is bundled with the "
+        + "app. On Windows it runs unchanged inside WSL2, so the shell tool, the integrated terminal, files and Git "
+        + "behave exactly as they do there. Sessions and settings stay in the distribution's home folder; your "
+        + "projects stay where they are on the Windows drives." });
+  }
   let error = "";
   while (true) {
     serviceBin = findFreehand();
@@ -402,7 +441,9 @@ async function launchWithRecovery() {
         if (!DEVELOPMENT && !SMOKE) setTimeout(() => checkUpdates(), 15000);
         return;
       } catch (failure) { error = failure.message; }
-    } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
+    } else error = process.platform === "win32"
+      ? "The FreeHand engine was not found in WSL. Run the setup, or install it inside your distribution."
+      : "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
     const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
       message: "The local service could not start",
       detail: error + "\n\nConversations and credentials were not removed.",
@@ -412,13 +453,20 @@ async function launchWithRecovery() {
       const chosen = await dialog.showOpenDialog({ title: "Choose the freehand executable", properties: ["openFile"] });
       if (!chosen.canceled && chosen.filePaths[0]) remember({ cli: chosen.filePaths[0] });
     }
-    if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
-    if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
-      detail: "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
+    if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME
+      || (process.platform === "win32" ? wsl.dataFolderWindows(serviceBin) : path.join(os.homedir(), ".freehand")));
+    if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Installation help",
+      detail: process.platform === "win32"
+        ? "The Windows app runs FreeHand's engine inside WSL2. Inside a distribution, install it with:\n\n" + INSTALL
+        : "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
   }
 }
 ipcMain.handle("file-thumbnail", async (event, file) => {
   if (!trusted(event)) throw new Error("Untrusted window");
+  // The page names a file the way the engine sees it; Windows needs its own form to ask the shell for a thumbnail.
+  if (process.platform === "win32" && typeof file === "string" && file.startsWith("/")) {
+    file = wsl.toWindows(file, serviceBin);
+  }
   // Ask the OS for a thumbnail, never launch the file or a document application. Unsupported types stay as icons.
   if (!["darwin", "win32"].includes(process.platform) || typeof file !== "string" || file.includes("\0")
     || !path.isAbsolute(file) || /^(?:\\\\|\/\/)/.test(file)
@@ -433,7 +481,9 @@ ipcMain.handle("file-thumbnail", async (event, file) => {
 ipcMain.handle("save-as", async (event, name) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   const result = await dialog.showSaveDialog(win, { defaultPath: path.basename(String(name || "artifact")) });
-  return result.canceled ? null : result.filePath;
+  if (result.canceled) return null;
+  // The engine writes the file, so it is given the path it can reach; the user still picks it in a Windows dialog.
+  return process.platform === "win32" ? wsl.toLinux(result.filePath, serviceBin) : result.filePath;
 });
 ipcMain.handle("restart-service", async (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");

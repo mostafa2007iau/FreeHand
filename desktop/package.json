@@ -14,7 +14,9 @@
     "dist": "npm run bundle:cli && electron-builder",
     "bundle:cli": "sh scripts/bundle-cli.sh",
     "test:build-deps": "node ../tests/desktop_build_dependencies.js",
-    "test:updates": "node ../tests/desktop_updates.js && node ../tests/desktop_release_updates.js"
+    "test:updates": "node ../tests/desktop_updates.js && node ../tests/desktop_release_updates.js",
+    "dist:win": "electron-builder --win nsis --config electron-builder.win.json --publish never",
+    "start:win": "electron ."
   },
   "devDependencies": {
     "electron": "^45.0.0",

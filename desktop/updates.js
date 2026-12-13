@@ -1,7 +1,9 @@
 // Release discovery is separate from installation: preview releases need not have a prerelease SemVer suffix.
 const semver = require("semver");
-const RELEASES = "https://github.com/microsoft/FreeHand/releases";
-const API = "https://api.github.com/repos/microsoft/FreeHand/releases";
+// This fork publishes its own Windows builds, so updates are discovered on the fork's releases, not upstream's.
+const REPOSITORY = "mostafa2007iau/FreeHand";
+const RELEASES = `https://github.com/${REPOSITORY}/releases`;
+const API = `https://api.github.com/repos/${REPOSITORY}/releases`;
 
 async function publishedReleases(channel, request = fetch) {
   if (!["preview", "stable"].includes(channel)) throw new Error("Invalid update channel");
@@ -30,6 +32,7 @@ function latestRelease(releases, current, channel) {
 function installerNames(version, platform, arch, packageType) {
   if (platform === "darwin" && arch === "arm64") return [`Freehand-${version}-arm64.dmg`];
   if (platform === "darwin" && arch === "x64") return [`Freehand-${version}.dmg`];
+  if (platform === "win32" && arch === "x64") return [`Freehand-${version}-win-x64.exe`];
   if (platform === "linux" && arch === "x64") {
     if (packageType === "deb") return [`freehand-desktop_${version}_amd64.deb`];
     if (packageType === "rpm") return [`freehand-desktop-${version}.x86_64.rpm`];

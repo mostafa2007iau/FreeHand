@@ -1,0 +1,45 @@
+{
+  "appId": "com.microsoft.freehand.windows",
+  "productName": "Freehand",
+  "copyright": "MIT licensed. Unofficial Windows build of microsoft/FreeHand.",
+  "directories": { "output": "dist", "buildResources": "build" },
+  "files": [
+    "main.js",
+    "preload.js",
+    "package.json",
+    "build/icon.png",
+    "build/icon-mac.png",
+    "recovery.js",
+    "notice.js",
+    "notice.html",
+    "notice-preload.js",
+    "notice-sound.js",
+    "updates.js",
+    "wsl.js"
+  ],
+  "extraResources": [
+    { "from": "setup-windows.ps1", "to": "setup-windows.ps1" }
+  ],
+  "win": {
+    "target": ["nsis"],
+    "icon": "build/icon.png",
+    "artifactName": "Freehand-${version}-win-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Freehand"
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "mostafa2007iau",
+      "repo": "FreeHand",
+      "releaseType": "release",
+      "channel": "latest"
+    }
+  ]
+}
